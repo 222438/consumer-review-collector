@@ -27,7 +27,7 @@ from marketing_os import (  # noqa: E402
     plan_campaign,
     run_os,
 )
-from ai_marketing import AIPlanError, generate_marketing_plans, load_ai_config  # noqa: E402
+from ai_marketing import generate_local_marketing_plans  # noqa: E402
 
 DATA = HERE / "data"
 OUTPUT = HERE / "outputs"
@@ -346,31 +346,23 @@ def main() -> None:
         st.markdown("#### 8. 当前结果带来的下一步")
         st.write(result["experiment_effect"]["next_optimization"])
         st.caption("；".join(campaign.get("risks", [])))
-        st.markdown("#### 9. AI 多方案草案")
-        st.caption("AI 调用在服务器端完成；页面不会显示或接收 API 密钥。发送给模型的内容只包含聚合指标，不包含原始评论正文。")
-        ai_config = _server_ai_config()
-        if not ai_config["configured"]:
-            st.info("尚未配置后端 AI 密钥。当前规则方案仍可正常使用；部署时请在 Streamlit Secrets 中配置 OPENAI_API_KEY。")
+        st.markdown("#### 9. ?????????? API?")
+        st.caption("?????????????????????????????????? API ???")
+        local_calls = int(st.session_state.get("local_plan_calls", 0))
+        if local_calls < 1:
+            plan_count = st.slider("??????", min_value=2, max_value=5, value=3, key="local_plan_count")
+            if st.button("????????", type="secondary", key="generate_local_plans"):
+                st.session_state["local_plan_calls"] = local_calls + 1
+                st.session_state["local_plans"] = generate_local_marketing_plans(result, plan_count)
+                st.success("??????????????????")
         else:
-            ai_calls = int(st.session_state.get("ai_plan_calls", 0))
-            if ai_calls < 1:
-                plan_count = st.slider("生成方案数量", min_value=2, max_value=5, value=3, key="ai_plan_count")
-                if st.button("生成多套 AI 营销方案", type="secondary", key="generate_ai_plans"):
-                    # Increment before the request so a public session cannot loop requests.
-                    st.session_state["ai_plan_calls"] = ai_calls + 1
-                    with st.spinner("正在生成营销方案草案…"):
-                        try:
-                            st.session_state["ai_plans"] = generate_marketing_plans(result, ai_config, plan_count)
-                        except AIPlanError as exc:
-                            st.error(f"AI 方案生成失败：{exc}")
-            else:
-                st.caption("本次会话已完成一次 AI 方案生成；如需重新生成，请刷新页面。")
-            for index, plan in enumerate(st.session_state.get("ai_plans", []), start=1):
-                title = str(plan.get("name") or f"AI 方案 {index}")
-                with st.expander(f"方案 {index}：{title}", expanded=index == 1):
-                    _render_ai_plan(plan)
-            if st.session_state.get("ai_plans"):
-                st.warning("AI 输出是待人工审核的营销草案，发布前需核对事实、价格、优惠和合规要求。")
+            st.caption("????????????????????????????")
+        for index, plan in enumerate(st.session_state.get("local_plans", []), start=1):
+            title = str(plan.get("name") or f"???? {index}")
+            with st.expander(f"?? {index}?{title}", expanded=index == 1):
+                _render_ai_plan(plan)
+        if st.session_state.get("local_plans"):
+            st.warning("??????????????????????????????????????")
     with tabs[5]:
         _table(result["experiment_effect"]["groups"])
         st.metric("点击率相对提升", f"{result['experiment_effect']['ctr_uplift_pct']}%")

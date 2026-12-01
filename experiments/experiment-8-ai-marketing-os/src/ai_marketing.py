@@ -19,6 +19,53 @@ class AIPlanError(RuntimeError):
     """Raised when a server-side plan-generation request cannot be completed."""
 
 
+def generate_local_marketing_plans(result: Mapping[str, object], count: int = 3) -> list[dict[str, object]]:
+    """Generate evidence-linked plan drafts locally, without an API or network call.
+
+    This is intentionally deterministic: the same aggregate analysis produces the
+    same plans, making the classroom demo reproducible and easy to audit.
+    """
+    brand = result.get("brand", {})
+    consumer = result.get("consumer", {})
+    competitors = result.get("competitors", {})
+    content = result.get("content_opportunities", {})
+    effect = result.get("experiment_effect", {})
+    summary = result.get("summary", {})
+    brand_name = str(brand.get("brand_name") or "本品牌")
+    audience = list(brand.get("target_audience") or ["核心消费者"])
+    topic_rows = consumer.get("topic_ranking", [])
+    top = content.get("top_opportunity") or (topic_rows[0] if topic_rows else {})
+    topic = str(top.get("topic") or "核心需求")
+    topic_label = {"price": "价格价值", "taste": "口味体验", "delivery": "配送效率", "packaging": "包装体验", "service": "服务体验", "freshness": "新鲜度"}.get(topic, topic)
+    rival = str(competitors.get("top_rival") or "主要竞品")
+    evidence = list(top.get("evidence_refs") or consumer.get("evidence_refs") or [])
+    next_optimization = str(effect.get("next_optimization") or "继续观察点击、购买和有效反馈")
+    variants = [
+        ("痛点证据型", f"用真实反馈解释{topic_label}，让用户在购买前看懂选择理由。", f"{topic_label}看得见，选择更放心", ["短视频实测", "评论卡片", "门店二维码"], "把抽象卖点改成可验证的前后对比"),
+        ("价值转化型", f"围绕{topic_label}设计清晰的价值组合，先验证信息是否提升购买意愿。", f"一次说清{topic_label}，现在就能试", ["信息流广告", "优惠落地页", "社群投票"], "同一优惠条件下比较利益点表达"),
+        ("体验种草型", f"用场景化内容展示{topic_label}，降低首次尝试的决策成本。", f"{topic_label}，从第一口/第一次体验开始", ["达人体验帖", "短视频", "用户打卡"], "比较功能说明与真实体验叙事"),
+        ("竞品差异型", f"针对{rival}的可见优势，突出本品牌在{topic_label}上的证据差异。", f"不只比价格，{topic_label}也要有证据", ["对比长图", "搜索广告", "门店物料"], "控制价格信息不变，只更换差异化证据"),
+        ("互动共创型", f"邀请目标用户参与{topic_label}选择，把反馈直接用于下一轮内容优化。", f"你来选，我们把{topic_label}做得更好", ["问卷", "社群", "UGC话题"], "比较单向介绍与互动提问的有效反馈率"),
+    ]
+    plans: list[dict[str, object]] = []
+    for name, insight, message, channels, test_idea in variants[: max(1, min(int(count), 5))]:
+        plans.append({
+            "name": f"{brand_name}{name}方案",
+            "insight": insight,
+            "strategy": f"以{topic_label}为主线，先做小流量验证，再根据数据迭代。",
+            "core_message": message,
+            "audience": audience,
+            "channels": channels,
+            "content_formats": ["15–30秒短视频", "一页图文", "行动按钮"],
+            "ab_test": {"control": "原有卖点表达", "treatment": test_idea, "primary_metric": "点击率与购买率", "guardrail_metric": "有效反馈率与投诉率"},
+            "kpis": ["点击率相对提升 ≥10%（以 A 组为基线）", "购买率不低于 A 组", "记录有效反馈及样本量"],
+            "evidence_basis": [f"内容机会：{topic_label}", f"消费者样本：{summary.get('sample_size', consumer.get('sample_size', 0))} 条", f"证据引用：{len(evidence)} 条", f"上一轮建议：{next_optimization}"],
+            "risks": ["课堂样本不能代表全部市场", "价格、优惠和功效表述需发布前人工核验", "竞品指标是结构化快照，不等于市场份额"],
+            "human_review": ["核对文案中的事实、价格和优惠", "确认 A/B 分组和曝光条件一致", "确认素材与品牌禁用词规则一致"],
+        })
+    return plans
+
+
 def load_ai_config(secrets: Mapping[str, object] | None = None) -> dict[str, str | bool]:
     """Load server-side settings without exposing the secret value."""
     values = secrets or {}
@@ -139,6 +186,8 @@ def generate_marketing_plans(result: Mapping[str, object], config: Mapping[str, 
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
         # Do not include response bodies: some providers echo request metadata.
+        if exc.code in {401, 403}:
+            raise AIPlanError("AI 服务鉴权失败（HTTP 401/403）：请检查密钥是否有效、是否已撤销，以及 OPENAI_BASE_URL 是否对应同一服务商") from exc
         raise AIPlanError(f"AI 服务请求失败（HTTP {exc.code}）") from exc
     except (URLError, TimeoutError, OSError) as exc:
         raise AIPlanError("AI 服务暂时无法连接") from exc

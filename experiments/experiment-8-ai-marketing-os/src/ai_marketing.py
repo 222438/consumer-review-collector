@@ -75,6 +75,19 @@ def load_ai_config(secrets: Mapping[str, object] | None = None) -> dict[str, str
     return {"configured": bool(api_key), "api_key": api_key, "base_url": base_url, "model": model}
 
 
+def load_ark_config(secrets: Mapping[str, object] | None = None) -> dict[str, str | bool]:
+    """Load Volcengine Ark settings for its OpenAI-compatible chat endpoint."""
+    values = secrets or {}
+    api_key = str(values.get("ARK_API_KEY") or os.getenv("ARK_API_KEY") or "").strip()
+    base_url = str(
+        values.get("ARK_BASE_URL")
+        or os.getenv("ARK_BASE_URL")
+        or "https://ark.cn-beijing.volces.com/api/v3"
+    ).strip().rstrip("/")
+    model = str(values.get("ARK_MODEL") or os.getenv("ARK_MODEL") or "").strip()
+    return {"configured": bool(api_key and model), "api_key": api_key, "base_url": base_url, "model": model}
+
+
 def build_plan_prompt(result: Mapping[str, object], count: int = 3) -> tuple[str, str]:
     """Build a compact prompt from aggregate evidence, excluding raw reviews."""
     summary = result.get("summary", {})
@@ -84,6 +97,9 @@ def build_plan_prompt(result: Mapping[str, object], count: int = 3) -> tuple[str
     effect = result.get("experiment_effect", {})
     brand = result.get("brand", {})
     campaign = result.get("campaign", {})
+    topic_fields = ("rank", "topic", "count", "denominator", "share_pct")
+    competitor_fields = ("brand", "rank", "threat_index", "consumer_overlap", "product_overlap", "price_overlap", "brand_popularity")
+    opportunity = content.get("top_opportunity") or {}
     evidence = {
         "brand": {
             "name": brand.get("brand_name"),
@@ -96,14 +112,22 @@ def build_plan_prompt(result: Mapping[str, object], count: int = 3) -> tuple[str
             "average_rating": consumer.get("average_rating"),
             "positive_rate_pct": consumer.get("positive_rate_pct"),
             "problem_rate_pct": consumer.get("problem_rate_pct"),
-            "topic_ranking": consumer.get("topic_ranking", [])[:6] if isinstance(consumer.get("topic_ranking"), list) else [],
+            "topic_ranking": [
+                {key: row.get(key) for key in topic_fields}
+                for row in consumer.get("topic_ranking", [])[:6]
+                if isinstance(row, Mapping)
+            ] if isinstance(consumer.get("topic_ranking"), list) else [],
         },
         "competitor_snapshot": {
             "top_rival": competitors.get("top_rival"),
             "threat_index_max": competitors.get("threat_index_max"),
-            "ranking": competitors.get("ranking", [])[:4] if isinstance(competitors.get("ranking"), list) else [],
+            "ranking": [
+                {key: row.get(key) for key in competitor_fields}
+                for row in competitors.get("ranking", [])[:4]
+                if isinstance(row, Mapping)
+            ] if isinstance(competitors.get("ranking"), list) else [],
         },
-        "content_opportunity": content.get("top_opportunity"),
+        "content_opportunity": {key: opportunity.get(key) for key in ("topic", "status", "opportunity_score", "demand_share_pct", "content_brief")},
         "ab_result": {
             "groups": effect.get("groups", []),
             "ctr_uplift_pct": effect.get("ctr_uplift_pct"),
@@ -115,7 +139,7 @@ def build_plan_prompt(result: Mapping[str, object], count: int = 3) -> tuple[str
             "goal": campaign.get("goal"),
             "risks": campaign.get("risks", []),
         },
-        "summary": summary,
+        "summary": {key: summary.get(key) for key in ("sample_size", "top_pain_point", "top_opportunity", "top_rival", "ab_ctr_uplift_pct", "ab_purchase_rate_uplift_pct")},
     }
     system = (
         "你是营销策略分析助手。只根据提供的聚合数据生成营销方案草案，不能编造市场份额、"
@@ -172,8 +196,7 @@ def generate_marketing_plans(result: Mapping[str, object], config: Mapping[str, 
     body = {
         "model": model,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        "temperature": 0.8,
-        "response_format": {"type": "json_object"},
+        "temperature": 0.7,
     }
     request = Request(
         f"{base_url}/chat/completions",
@@ -206,4 +229,4 @@ def generate_marketing_plans(result: Mapping[str, object], config: Mapping[str, 
     return clean
 
 
-__all__ = ["AIPlanError", "load_ai_config", "build_plan_prompt", "generate_marketing_plans"]
+__all__ = ["AIPlanError", "load_ai_config", "load_ark_config", "build_plan_prompt", "generate_marketing_plans", "generate_local_marketing_plans"]

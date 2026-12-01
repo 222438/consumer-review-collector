@@ -27,7 +27,7 @@ from marketing_os import (  # noqa: E402
     plan_campaign,
     run_os,
 )
-from ai_marketing import generate_local_marketing_plans  # noqa: E402
+from ai_marketing import AIPlanError, generate_local_marketing_plans, generate_marketing_plans, load_ark_config  # noqa: E402
 
 DATA = HERE / "data"
 OUTPUT = HERE / "outputs"
@@ -199,12 +199,12 @@ def _localize_key(key: str) -> str:
     return KEY_LABELS.get(key, key)
 
 
-def _server_ai_config() -> dict[str, str | bool]:
-    """Read Streamlit secrets without ever rendering the secret value."""
+def _server_ark_config() -> dict[str, str | bool]:
+    """Read Ark settings from server-side secrets without rendering the key."""
     try:
-        return load_ai_config(dict(st.secrets))
+        return load_ark_config(dict(st.secrets))
     except Exception:
-        return load_ai_config()
+        return load_ark_config()
 
 
 def _render_ai_plan(plan: dict) -> None:
@@ -360,6 +360,31 @@ def main() -> None:
                 _render_ai_plan(plan)
         if current_plans:
             st.warning("方案为规则生成草案，发布前请人工核对事实、价格、优惠、素材和合规要求。")
+        st.markdown("#### 10. 火山方舟 AI 方案（可选）")
+        ark_config = _server_ark_config()
+        if not ark_config["configured"]:
+            st.info("当前未配置火山方舟。无需配置即可使用上方本地生成；如需启用，请在 Streamlit Secrets 中设置 ARK_API_KEY、ARK_MODEL，可选设置 ARK_BASE_URL。")
+        else:
+            ark_calls = int(st.session_state.get("ark_plan_calls", 0))
+            if ark_calls < 1:
+                ark_count = st.slider("方舟生成数量", min_value=2, max_value=5, value=3, key="ark_plan_count")
+                if st.button("使用火山方舟生成", type="secondary", key="generate_ark_plans"):
+                    st.session_state["ark_plan_calls"] = ark_calls + 1
+                    with st.spinner("正在通过火山方舟生成方案草案…"):
+                        try:
+                            st.session_state["ark_plans"] = generate_marketing_plans(result, ark_config, ark_count)
+                            st.session_state["ark_plans_run_id"] = result.get("run_id")
+                        except AIPlanError as exc:
+                            st.error(f"方舟方案生成失败：{exc}")
+            else:
+                st.caption("本次会话已发起一次方舟请求；如需再次生成，可刷新页面。")
+            current_ark_plans = st.session_state.get("ark_plans", []) if st.session_state.get("ark_plans_run_id") == result.get("run_id") else []
+            for index, plan in enumerate(current_ark_plans, start=1):
+                title = str(plan.get("name") or f"方舟方案 {index}")
+                with st.expander(f"方舟方案 {index}：{title}", expanded=index == 1):
+                    _render_ai_plan(plan)
+            if current_ark_plans:
+                st.warning("方舟输出是待审核草案，发布前请核对事实、价格、优惠、素材和合规要求。")
     with tabs[5]:
         _table(result["experiment_effect"]["groups"])
         st.metric("点击率相对提升", f"{result['experiment_effect']['ctr_uplift_pct']}%")

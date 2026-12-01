@@ -269,7 +269,7 @@ def main() -> None:
     competitor_cols[2].metric("最高威胁指数", competitor_result.get("threat_index_max", 0))
     st.caption("竞品情报摘要：点击下方“竞品情报”标签查看完整排名和差距分析。")
 
-    tabs = st.tabs(["品牌档案", "消费者洞察", "竞品情报", "内容机会", "营销活动策划", "效果分析", "证据与下载", "历史记录"])
+    tabs = st.tabs(["品牌档案", "消费者洞察", "竞品情报", "内容机会", "营销方案", "效果分析", "证据与下载", "历史记录"])
     with tabs[0]:
         st.json(_localize(result["brand"]))
     with tabs[1]:
@@ -286,11 +286,32 @@ def main() -> None:
         st.caption(result["content_opportunities"]["formula"])
     with tabs[4]:
         campaign = result["campaign"]
-        st.subheader(campaign["theme"])
+        top = result["content_opportunities"].get("top_opportunity") or {}
+        st.subheader("一页营销方案")
+        st.caption(f"方案编号：{campaign['campaign_id']} · 状态：{_localize(campaign['status'], 'status')}")
+        plan_cols = st.columns(3)
+        plan_cols[0].metric("营销问题", f"{top_pain_point}反馈较集中")
+        plan_cols[1].metric("优先主题", TOPIC_LABELS.get(str(top.get('topic', '待验证需求')), str(top.get('topic', '待验证需求'))))
+        plan_cols[2].metric("主要竞品", competitor_result.get("top_rival") or "暂无")
+
+        st.markdown("#### 1. 营销目标")
         st.write(campaign["goal"])
+        st.markdown("#### 2. 核心策略")
+        st.write(f"围绕“{campaign['theme']}”制作可核验的内容，把用户最关心的{TOPIC_LABELS.get(str(top.get('topic', '需求')), str(top.get('topic', '需求')))}讲清楚，再用小流量 A/B 测试验证点击、购买和反馈。")
+        st.markdown("#### 3. 目标人群")
+        st.write("、".join(str(item) for item in campaign.get("audience", [])))
+        st.markdown("#### 4. 广告内容方向")
+        st.info(top.get("content_brief", "先提出可验证的内容假设，再邀请用户参加小样本测试。"))
+        st.markdown("#### 5. 执行渠道")
         _table(campaign["channels"])
+        st.markdown("#### 6. A/B 测试与考核指标")
+        st.write("A 组使用原始广告作为对照；B 组只改变核心利益点表达，其他曝光条件、渠道和落地页保持一致。")
         _table(campaign["kpis"])
+        st.markdown("#### 7. 发布前检查")
         _table(campaign["human_review"]["checkpoints"])
+        st.markdown("#### 8. 当前结果带来的下一步")
+        st.write(result["experiment_effect"]["next_optimization"])
+        st.caption("；".join(campaign.get("risks", [])))
     with tabs[5]:
         _table(result["experiment_effect"]["groups"])
         st.metric("点击率相对提升", f"{result['experiment_effect']['ctr_uplift_pct']}%")

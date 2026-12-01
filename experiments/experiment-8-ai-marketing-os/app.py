@@ -27,6 +27,7 @@ from marketing_os import (  # noqa: E402
     plan_campaign,
     run_os,
 )
+from ai_marketing import AIPlanError, generate_marketing_plans, load_ai_config  # noqa: E402
 
 DATA = HERE / "data"
 OUTPUT = HERE / "outputs"
@@ -198,6 +199,39 @@ def _localize_key(key: str) -> str:
     return KEY_LABELS.get(key, key)
 
 
+def _server_ai_config() -> dict[str, str | bool]:
+    """Read Streamlit secrets without ever rendering the secret value."""
+    try:
+        return load_ai_config(dict(st.secrets))
+    except Exception:
+        return load_ai_config()
+
+
+def _render_ai_plan(plan: dict) -> None:
+    labels = {
+        "insight": "数据洞察",
+        "strategy": "策略",
+        "core_message": "核心文案方向",
+        "audience": "目标人群",
+        "channels": "渠道",
+        "content_formats": "内容形式",
+        "ab_test": "A/B 测试",
+        "kpis": "关键指标",
+        "evidence_basis": "证据依据",
+        "risks": "风险",
+        "human_review": "人工审核",
+    }
+    for key, label in labels.items():
+        value = plan.get(key)
+        if value in (None, "", []):
+            continue
+        st.markdown(f"**{label}**")
+        if isinstance(value, (dict, list)):
+            st.json(value)
+        else:
+            st.write(value)
+
+
 def _table(rows: list[dict]) -> None:
     if rows:
         st.dataframe(_localize(rows), use_container_width=True, hide_index=True)
@@ -312,6 +346,31 @@ def main() -> None:
         st.markdown("#### 8. 当前结果带来的下一步")
         st.write(result["experiment_effect"]["next_optimization"])
         st.caption("；".join(campaign.get("risks", [])))
+        st.markdown("#### 9. AI 多方案草案")
+        st.caption("AI 调用在服务器端完成；页面不会显示或接收 API 密钥。发送给模型的内容只包含聚合指标，不包含原始评论正文。")
+        ai_config = _server_ai_config()
+        if not ai_config["configured"]:
+            st.info("尚未配置后端 AI 密钥。当前规则方案仍可正常使用；部署时请在 Streamlit Secrets 中配置 OPENAI_API_KEY。")
+        else:
+            ai_calls = int(st.session_state.get("ai_plan_calls", 0))
+            if ai_calls < 1:
+                plan_count = st.slider("生成方案数量", min_value=2, max_value=5, value=3, key="ai_plan_count")
+                if st.button("生成多套 AI 营销方案", type="secondary", key="generate_ai_plans"):
+                    # Increment before the request so a public session cannot loop requests.
+                    st.session_state["ai_plan_calls"] = ai_calls + 1
+                    with st.spinner("正在生成营销方案草案…"):
+                        try:
+                            st.session_state["ai_plans"] = generate_marketing_plans(result, ai_config, plan_count)
+                        except AIPlanError as exc:
+                            st.error(f"AI 方案生成失败：{exc}")
+            else:
+                st.caption("本次会话已完成一次 AI 方案生成；如需重新生成，请刷新页面。")
+            for index, plan in enumerate(st.session_state.get("ai_plans", []), start=1):
+                title = str(plan.get("name") or f"AI 方案 {index}")
+                with st.expander(f"方案 {index}：{title}", expanded=index == 1):
+                    _render_ai_plan(plan)
+            if st.session_state.get("ai_plans"):
+                st.warning("AI 输出是待人工审核的营销草案，发布前需核对事实、价格、优惠和合规要求。")
     with tabs[5]:
         _table(result["experiment_effect"]["groups"])
         st.metric("点击率相对提升", f"{result['experiment_effect']['ctr_uplift_pct']}%")

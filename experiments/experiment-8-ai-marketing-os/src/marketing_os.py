@@ -31,6 +31,14 @@ TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
     "service": ("服务", "店员", "客服", "态度", "service", "staff"),
     "freshness": ("新鲜", "变质", "fresh", "stale"),
 }
+TOPIC_LABELS: dict[str, str] = {
+    "price": "价格",
+    "taste": "口味",
+    "delivery": "配送",
+    "packaging": "包装",
+    "service": "服务",
+    "freshness": "新鲜度",
+}
 REVIEW_REQUIRED = {"review_id", "brand", "product", "rating", "review"}
 EXPERIMENT_REQUIRED = {"participant_id", "group"}
 
@@ -74,7 +82,14 @@ def _write_json(path: str | Path, value: Any) -> None:
 def load_brand_profile(path: str | Path) -> dict[str, Any]:
     """Load a versioned brand archive and validate the public fields."""
     source = Path(path)
-    profile = json.loads(source.read_text(encoding="utf-8"))
+    try:
+        profile = json.loads(source.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise DataValidationError(f"品牌档案不是有效的 JSON: {source.name}") from exc
+    if not isinstance(profile, dict):
+        raise DataValidationError(
+            "品牌档案必须是 JSON 对象，请上传 brand_profile.json；不要上传 brand_history.json"
+        )
     required = {"brand_name", "category", "target_audience", "brand_voice", "version"}
     missing = sorted(required - set(profile))
     if missing:
@@ -253,13 +268,13 @@ def calculate_content_opportunities(consumer: Mapping[str, Any], competitors: Ma
             "opportunity_score": score,
             "status": status,
             "evidence_refs": list(demand.get("evidence_refs", [])) + list(competitors.get("evidence_refs", [])),
-            "content_brief": f"用可复核的{topic}实测与用户反馈，解释选择条件并邀请小样本测试。",
+            "content_brief": f"用可复核的{TOPIC_LABELS.get(topic, topic)}实测与用户反馈，解释选择条件并邀请小样本测试。",
         })
     rows.sort(key=lambda row: (-row["opportunity_score"], row["topic"]))
     for rank, row in enumerate(rows, start=1):
         row["rank"] = rank
     return {
-        "formula": "opportunity_score = demand_share_pct × (100 − competitor_coverage_pct) / 100",
+        "formula": "机会分数 = 需求占比 ×（100 − 竞品覆盖率）÷ 100",
         "opportunities": rows,
         "top_opportunity": rows[0] if rows else None,
         "evidence_boundary": "竞品覆盖率是本实验的结构化快照；发布前应以同品类素材审查和用户测试校准。",
@@ -270,11 +285,12 @@ def calculate_content_opportunities(consumer: Mapping[str, Any], competitors: Ma
 def plan_campaign(brand: Mapping[str, Any], consumer: Mapping[str, Any], content: Mapping[str, Any], competitors: Mapping[str, Any]) -> dict[str, Any]:
     top = content.get("top_opportunity") or {"topic": "待验证需求", "status": "test_first"}
     brand_name = str(brand["brand_name"])
-    theme = f"把{top['topic']}说清楚，再邀请用户一起测"
+    topic_label = TOPIC_LABELS.get(str(top["topic"]), str(top["topic"]))
+    theme = f"把{topic_label}说清楚，再邀请用户一起测"
     return {
         "campaign_id": f"{brand_name[:3].upper()}-{datetime.now(timezone.utc).strftime('%Y%m%d')}",
         "status": "draft_pending_human_review",
-        "goal": f"在小流量中验证{top['topic']}主题是否提升有效行动，并记录下一轮优化依据。",
+        "goal": f"在小流量中验证{topic_label}主题是否提升有效行动，并记录下一轮优化依据。",
         "theme": theme,
         "audience": brand["target_audience"],
         "channels": [
@@ -293,7 +309,7 @@ def plan_campaign(brand: Mapping[str, Any], consumer: Mapping[str, Any], content
             "价格、口味和配送承诺需人工核验后再发布",
         ],
         "evidence_ledger": [
-            {"claim": f"{top['topic']}是当前内容机会候选", "refs": top.get("evidence_refs", []), "boundary": "样本与规则推导，待A/B验证"},
+            {"claim": f"{topic_label}是当前内容机会候选", "refs": top.get("evidence_refs", []), "boundary": "样本与规则推导，待A/B验证"},
             {"claim": "竞品威胁维度可用于排序", "refs": competitors.get("evidence_refs", []), "boundary": "不是市场份额"},
             {"claim": "消费者痛点来自上传评论", "refs": consumer.get("evidence_refs", []), "boundary": consumer.get("evidence_boundary", "")},
         ],
@@ -466,7 +482,9 @@ def run_os(
 def render_analysis_report(result: Mapping[str, Any]) -> str:
     summary = result["summary"]
     effect = result["experiment_effect"]
-    lines = [f"# {result['brand']['brand_name']} Marketing OS 分析报告（{VERSION}）", "", f"- 运行编号：`{summary['run_id']}`", f"- 消费者样本：{summary['sample_size']} 条匿名/课堂数据", f"- 首要痛点：{summary['top_pain_point']}", f"- 内容机会：{summary['top_opportunity']}", f"- 竞品威胁排序首位：{summary['top_rival']}", "", "## A/B 测试结果", "", "| 组别 | 样本 | 点击率 | 购买率 | 有效反馈率 |", "|---|---:|---:|---:|---:|"]
+    top_pain_point = TOPIC_LABELS.get(str(summary["top_pain_point"]), summary["top_pain_point"])
+    top_opportunity = TOPIC_LABELS.get(str(summary["top_opportunity"]), summary["top_opportunity"])
+    lines = [f"# {result['brand']['brand_name']} 营销分析报告（{VERSION}）", "", f"- 运行编号：`{summary['run_id']}`", f"- 消费者样本：{summary['sample_size']} 条匿名/课堂数据", f"- 首要痛点：{top_pain_point}", f"- 内容机会：{top_opportunity}", f"- 竞品威胁排序首位：{summary['top_rival']}", "", "## A/B 测试结果", "", "| 组别 | 样本 | 点击率 | 购买率 | 有效反馈率 |", "|---|---:|---:|---:|---:|"]
     for row in effect["groups"]:
         lines.append(f"| {row['group']} | {row['sample_size']} | {row['ctr_pct']}% | {row['purchase_rate_pct']}% | {row['meaningful_feedback_rate_pct']}% |")
     lines.extend(["", f"- 点击率相对提升：{effect['ctr_uplift_pct']}%", f"- 购买率相对提升：{effect['purchase_rate_uplift_pct']}%", f"- 下一轮优化：{effect['next_optimization']}", "", "## 证据与限制", "", "所有结论均保留在 `marketing_os_run.json` 的 evidence ledger 中。A/B 样本满足每组至少20人，但仍属于匿名课堂样本；正式投放前需复核渠道均衡、显著性、合规和真实购买记录。", ""])

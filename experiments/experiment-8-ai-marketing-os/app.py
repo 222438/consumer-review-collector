@@ -346,23 +346,20 @@ def main() -> None:
         st.markdown("#### 8. 当前结果带来的下一步")
         st.write(result["experiment_effect"]["next_optimization"])
         st.caption("；".join(campaign.get("risks", [])))
-        st.markdown("#### 9. ?????????? API?")
-        st.caption("?????????????????????????????????? API ???")
-        local_calls = int(st.session_state.get("local_plan_calls", 0))
-        if local_calls < 1:
-            plan_count = st.slider("??????", min_value=2, max_value=5, value=3, key="local_plan_count")
-            if st.button("????????", type="secondary", key="generate_local_plans"):
-                st.session_state["local_plan_calls"] = local_calls + 1
-                st.session_state["local_plans"] = generate_local_marketing_plans(result, plan_count)
-                st.success("??????????????????")
-        else:
-            st.caption("????????????????????????????")
-        for index, plan in enumerate(st.session_state.get("local_plans", []), start=1):
-            title = str(plan.get("name") or f"???? {index}")
-            with st.expander(f"?? {index}?{title}", expanded=index == 1):
+        st.markdown("#### 9. 本地多方案草案（无需 API）")
+        st.caption("方案根据本次运行的聚合数据直接生成，不调用外部服务，也不需要 API 密钥。")
+        plan_count = st.slider("生成方案数量", min_value=2, max_value=5, value=3, key="local_plan_count")
+        if st.button("生成多套营销方案", type="secondary", key="generate_local_plans"):
+            st.session_state["local_plans"] = generate_local_marketing_plans(result, plan_count)
+            st.session_state["local_plans_run_id"] = result.get("run_id")
+            st.success("已生成本地营销方案，可直接展开查看。")
+        current_plans = st.session_state.get("local_plans", []) if st.session_state.get("local_plans_run_id") == result.get("run_id") else []
+        for index, plan in enumerate(current_plans, start=1):
+            title = str(plan.get("name") or f"本地方案 {index}")
+            with st.expander(f"方案 {index}：{title}", expanded=index == 1):
                 _render_ai_plan(plan)
-        if st.session_state.get("local_plans"):
-            st.warning("??????????????????????????????????????")
+        if current_plans:
+            st.warning("方案为规则生成草案，发布前请人工核对事实、价格、优惠、素材和合规要求。")
     with tabs[5]:
         _table(result["experiment_effect"]["groups"])
         st.metric("点击率相对提升", f"{result['experiment_effect']['ctr_uplift_pct']}%")
